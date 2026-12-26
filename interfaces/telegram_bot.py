@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+from tools.environment import read_room_climate
 
 from dotenv import load_dotenv
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -49,7 +50,9 @@ provider = GeminiProvider(
     model=GEMINI_MODEL,
     timeout_ms=GEMINI_TIMEOUT_MS,
 )
-agent = Agent(provider=provider, memory=memory, tools=workspace_tools)
+
+agent_tools = [*workspace_tools, read_room_climate]
+agent = Agent(provider=provider, memory=memory, tools=agent_tools)
 
 OWNER_ONLY = filters.User(user_id=ALLOWED_USER_ID)
 
@@ -78,7 +81,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/status - estado de la Raspberry Pi\n"
         "/model [nombre] - consultar o cambiar de modelo\n"
         "/note <texto> - guardar apunte en INBOX.md\n"
-        "/clear - limpiar memoria de la conversación actual",
+        "/clear - limpiar memoria de la conversación actual\n"
+	"/clima - temperatura y humedad de la habitación",
     )
 
 
@@ -86,9 +90,16 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     status = await asyncio.to_thread(pi_status)
     await send_chunked(
         update,
-        f"{status}\n- Modelo: {agent.model_name}\n- Tools: {len(workspace_tools)} activas",
+        f"{status}\n- Modelo: {agent.model_name}\n- Tools: {len(agent_tools)} activas",
     )
 
+async def cmd_clima(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    try:
+        reading = await asyncio.to_thread(read_room_climate)
+    except Exception as exc:
+        logger.exception("Error leyendo el sensor ambiental")
+        reading = f"No se pudo leer el sensor: {type(exc).__name__}: {exc}"
+    await send_chunked(update, reading)
 
 async def cmd_model(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
@@ -170,6 +181,7 @@ def main() -> None:
     app.add_handler(CommandHandler("model", cmd_model, filters=OWNER_ONLY))
     app.add_handler(CommandHandler("note", cmd_note, filters=OWNER_ONLY))
     app.add_handler(CommandHandler("clear", cmd_clear, filters=OWNER_ONLY))
+    app.add_handler(CommandHandler("clima", cmd_clima, filters=OWNER_ONLY))
     app.add_handler(CallbackQueryHandler(handle_model_callback, pattern=r"^model:"))
     app.add_handler(
         MessageHandler(OWNER_ONLY & filters.TEXT & ~filters.COMMAND, handle_message)
@@ -178,7 +190,7 @@ def main() -> None:
     logger.info(
         "Iniciando pi-agent con modelo %s y %d herramientas",
         agent.model_name,
-        len(workspace_tools),
+        len(agent_tools),
     )
     app.run_polling(drop_pending_updates=True)
 
