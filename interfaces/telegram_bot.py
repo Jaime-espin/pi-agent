@@ -18,6 +18,7 @@ from core.agent import Agent
 from core.memory import MarkdownMemory
 from providers.gemini import GeminiProvider
 from scripts.notify import pi_status
+from tools.filesystem import build_workspace_tools
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(ENV_PATH)
@@ -28,6 +29,7 @@ GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 GEMINI_MODEL = os.environ["GEMINI_MODEL"]
 GEMINI_TIMEOUT_MS = int(os.environ.get("GEMINI_TIMEOUT_MS", "45000"))
 BRAIN_DIR = os.environ.get("BRAIN_DIR", "~/brain")
+WORKSPACE_DIR = os.environ.get("WORKSPACE_DIR", "~/workspace")
 
 raw_models = os.environ.get("GEMINI_MODELS", GEMINI_MODEL)
 AVAILABLE_MODELS = [m.strip() for m in raw_models.split(",") if m.strip()]
@@ -41,12 +43,13 @@ logging.basicConfig(
 logger = logging.getLogger("pi-agent")
 
 memory = MarkdownMemory(BRAIN_DIR)
+workspace_tools = build_workspace_tools(WORKSPACE_DIR)
 provider = GeminiProvider(
     api_key=GEMINI_API_KEY,
     model=GEMINI_MODEL,
     timeout_ms=GEMINI_TIMEOUT_MS,
 )
-agent = Agent(provider=provider, memory=memory)
+agent = Agent(provider=provider, memory=memory, tools=workspace_tools)
 
 OWNER_ONLY = filters.User(user_id=ALLOWED_USER_ID)
 
@@ -70,6 +73,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await send_chunked(
         update,
         f"pi-agent activo (modelo: {agent.model_name}).\n"
+        f"Workspace habilitado: {WORKSPACE_DIR}\n"
         "Comandos:\n"
         "/status - estado de la Raspberry Pi\n"
         "/model [nombre] - consultar o cambiar de modelo\n"
@@ -80,7 +84,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     status = await asyncio.to_thread(pi_status)
-    await send_chunked(update, f"{status}\n- Modelo: {agent.model_name}")
+    await send_chunked(
+        update,
+        f"{status}\n- Modelo: {agent.model_name}\n- Tools: {len(workspace_tools)} activas",
+    )
 
 
 async def cmd_model(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -168,7 +175,11 @@ def main() -> None:
         MessageHandler(OWNER_ONLY & filters.TEXT & ~filters.COMMAND, handle_message)
     )
 
-    logger.info("Iniciando pi-agent con modelo %s", agent.model_name)
+    logger.info(
+        "Iniciando pi-agent con modelo %s y %d herramientas",
+        agent.model_name,
+        len(workspace_tools),
+    )
     app.run_polling(drop_pending_updates=True)
 
 
