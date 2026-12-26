@@ -20,6 +20,14 @@ class Agent:
         self.max_history = max_history
         self._history: list[dict[str, str]] = []
 
+    @property
+    def model_name(self) -> str:
+        return self.provider.name
+
+    def set_model(self, model: str) -> str:
+        self.provider.set_model(model)
+        return self.provider.name
+
     def clear_history(self) -> None:
         self._history.clear()
 
@@ -30,10 +38,11 @@ class Agent:
             if context
             else BASE_INSTRUCTIONS
         )
-        self._history.append({"role": "user", "content": user_text})
-        window = self._history[-self.max_history :]
+        pending = [*self._history, {"role": "user", "content": user_text}]
+        window = pending[-self.max_history :]
 
         answer = self.provider.generate(system_prompt, window)
-        self._history.append({"role": "assistant", "content": answer})
-        self._history = self._history[-self.max_history :]
+        self._history = [*window, {"role": "assistant", "content": answer}][
+            -self.max_history :
+        ]
         return answer
